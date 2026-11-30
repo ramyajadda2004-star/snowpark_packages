@@ -1,0 +1,766 @@
+-- Create project database
+CREATE DATABASE IF NOT EXISTS
+SNOWPARK_PACKAGE_PROJECT;
+
+-- Create schema
+CREATE SCHEMA IF NOT EXISTS
+SNOWPARK_PACKAGE_PROJECT.PACKAGE_ANALYTICS;
+
+-- Create warehouse
+CREATE WAREHOUSE IF NOT EXISTS
+SNOWPARK_PROJECT_WH
+WITH
+    WAREHOUSE_SIZE = 'X-SMALL'
+    AUTO_SUSPEND = 60
+    AUTO_RESUME = TRUE;
+
+-- Set working environment
+USE DATABASE SNOWPARK_PACKAGE_PROJECT;
+
+USE SCHEMA PACKAGE_ANALYTICS;
+
+USE WAREHOUSE SNOWPARK_PROJECT_WH;
+
+
+
+SELECT
+    CURRENT_DATABASE(),
+    CURRENT_SCHEMA(),
+    CURRENT_WAREHOUSE(),
+    CURRENT_ROLE();
+
+--Check available packages
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    LANGUAGE,
+    RUNTIME_VERSION
+FROM INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'PYTHON'
+ORDER BY PACKAGE_NAME
+LIMIT 50;
+
+
+--Search for specific packages
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'PYTHON'
+AND PACKAGE_NAME IN (
+    'NUMPY',
+    'PANDAS',
+    'SCIKIT-LEARN',
+    'REQUESTS',
+    'MATPLOTLIB'
+)
+ORDER BY PACKAGE_NAME, VERSION;
+
+
+
+--Check a specific package version
+SELECT *
+FROM INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'PYTHON'
+AND PACKAGE_NAME = 'NUMPY'
+ORDER BY VERSION;
+
+
+
+SELECT CURRENT_DATABASE(), CURRENT_SCHEMA(), CURRENT_ROLE();
+
+SELECT *
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+LIMIT 10;
+
+
+
+SHOW SCHEMAS IN DATABASE SNOWFLAKE;
+
+
+--The earlier query likely returned no rows because the selected package names did not match the available results.
+
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND PACKAGE_NAME IN (
+    'numpy',
+    'pandas',
+    'requests',
+    'scikit-learn',
+    'matplotlib',
+    'scikit-fuzzy'
+)
+ORDER BY PACKAGE_NAME, VERSION, RUNTIME_VERSION;
+
+
+--Check NumPy versions separately
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND PACKAGE_NAME = 'numpy'
+ORDER BY VERSION, RUNTIME_VERSION;
+
+
+--Create your first Python UDF
+
+CREATE OR REPLACE FUNCTION CALCULATE_AVERAGE(
+    A FLOAT,
+    B FLOAT,
+    C FLOAT
+)
+RETURNS FLOAT
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.12'
+PACKAGES = ('numpy==2.5.4')
+HANDLER = 'calculate_average'
+AS
+$$
+import numpy as np
+
+def calculate_average(a, b, c):
+    numbers = np.array([a, b, c])
+    return float(np.mean(numbers))
+$$;
+
+
+--Testing
+SELECT CALCULATE_AVERAGE(10, 20, 30) AS AVERAGE;
+
+
+
+--with differnt values
+SELECT
+    CALCULATE_AVERAGE(10, 20, 30) AS TEST_1,
+    CALCULATE_AVERAGE(50, 60, 70) AS TEST_2,
+    CALCULATE_AVERAGE(100, 200, 300) AS TEST_3;
+
+
+--Create a Data Analysis Python UDF
+--Instead of calculating the average of three manually entered values, let's create a Python UDF that calculates the standard deviation of numerical values.
+
+
+CREATE OR REPLACE FUNCTION CALCULATE_STDDEV(
+    A FLOAT,
+    B FLOAT,
+    C FLOAT
+)
+RETURNS FLOAT
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.12'
+PACKAGES = ('numpy==2.5.4')
+HANDLER = 'calculate_stddev'
+AS
+$$
+import numpy as np
+
+def calculate_stddev(a, b, c):
+    numbers = np.array([a, b, c])
+    return float(np.std(numbers))
+$$;
+
+
+
+--Test your function
+SELECT
+    CALCULATE_STDDEV(10, 20, 30) AS STDDEV_1,
+    CALCULATE_STDDEV(50, 50, 50) AS STDDEV_2,
+    CALCULATE_STDDEV(10, 10, 40) AS STDDEV_3;
+
+
+
+--Apply Python UDF to real data
+CREATE OR REPLACE TABLE STUDENT_SCORES (
+    STUDENT_ID INT,
+    STUDENT_NAME VARCHAR(50),
+    SUBJECT VARCHAR(50),
+    SCORE FLOAT
+);
+
+
+--Insert sample records
+INSERT INTO STUDENT_SCORES VALUES
+(1, 'Rahul', 'Python', 85),
+(2, 'Priya', 'Python', 92),
+(3, 'Arjun', 'Python', 76),
+(4, 'Sneha', 'Python', 95),
+(5, 'Kiran', 'Python', 68),
+(6, 'Anjali', 'Python', 88);
+
+
+
+
+--Verify the data
+
+SELECT * FROM STUDENT_SCORES;
+
+--Apply Python UDF to the table
+
+SELECT
+    SUBJECT,
+    COUNT(*) AS TOTAL_STUDENTS,
+    AVG(SCORE) AS AVERAGE_SCORE,
+    MIN(SCORE) AS MIN_SCORE,
+    MAX(SCORE) AS MAX_SCORE,
+    CALCULATE_STDDEV(
+        AVG(SCORE),
+        MIN(SCORE),
+        MAX(SCORE)
+    ) AS SCORE_VARIATION
+FROM STUDENT_SCORES
+GROUP BY SUBJECT;
+
+
+
+
+--Python UDF with ARRAY_AGG()
+
+CREATE OR REPLACE FUNCTION CALCULATE_ARRAY_STDDEV(
+    SCORES ARRAY
+)
+RETURNS FLOAT
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.12'
+PACKAGES = ('numpy==2.5.4')
+HANDLER = 'calculate_stddev'
+AS
+$$
+import numpy as np
+
+def calculate_stddev(scores):
+    numbers = np.array(scores, dtype=float)
+    return float(np.std(numbers))
+$$;
+
+
+
+--Execute the UDF with actual table records
+SELECT
+    SUBJECT,
+    COUNT(*) AS TOTAL_STUDENTS,
+    AVG(SCORE) AS AVERAGE_SCORE,
+    MIN(SCORE) AS MIN_SCORE,
+    MAX(SCORE) AS MAX_SCORE,
+
+    CALCULATE_ARRAY_STDDEV(
+        ARRAY_AGG(SCORE)
+    ) AS ACTUAL_STDDEV
+
+FROM STUDENT_SCORES
+GROUP BY SUBJECT;
+
+
+--Data Cleaning using Python UDF
+--Create a table with dirty data
+CREATE OR REPLACE TABLE RAW_STUDENT_DATA (
+    STUDENT_ID INT,
+    STUDENT_NAME VARCHAR(50),
+    SCORE FLOAT
+);
+
+
+
+INSERT INTO RAW_STUDENT_DATA VALUES
+(1, 'Rahul', 85),
+(2, 'Priya', NULL),
+(3, 'Arjun', 76),
+(4, 'Sneha', -10),
+(5, 'Kiran', 150),
+(6, 'Anjali', 88),
+(7, 'Ravi', NULL);
+
+
+--Create a Python UDF for data cleaning
+CREATE OR REPLACE FUNCTION CLEAN_SCORE(SCORE FLOAT)
+RETURNS FLOAT
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.12'
+HANDLER = 'clean_score'
+AS
+$$
+def clean_score(score):
+
+    if score is None:
+        return None
+
+    if score < 0 or score > 100:
+        return None
+
+    return float(score)
+$$;
+
+--Apply the Python UDF
+SELECT
+    STUDENT_ID,
+    STUDENT_NAME,
+    SCORE AS ORIGINAL_SCORE,
+    CLEAN_SCORE(SCORE) AS CLEANED_SCORE
+FROM RAW_STUDENT_DATA
+ORDER BY STUDENT_ID;
+
+--Advanced Data Cleaning – Replace NULL Values
+--Create a Python UDF
+
+CREATE OR REPLACE FUNCTION FILL_MISSING_SCORE(
+    SCORE FLOAT,
+    AVG_SCORE FLOAT
+)
+RETURNS FLOAT
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.12'
+HANDLER = 'fill_score'
+AS
+$$
+def fill_score(score, avg_score):
+
+    if score is None:
+        return float(avg_score)
+
+    if score < 0 or score > 100:
+        return float(avg_score)
+
+    return float(score)
+$$;
+
+
+
+--Apply the function to your table
+WITH VALID_AVERAGE AS (
+    SELECT AVG(SCORE) AS AVG_SCORE
+    FROM RAW_STUDENT_DATA
+    WHERE SCORE BETWEEN 0 AND 100
+)
+
+SELECT
+    R.STUDENT_ID,
+    R.STUDENT_NAME,
+    R.SCORE AS ORIGINAL_SCORE,
+    FILL_MISSING_SCORE(
+        R.SCORE,
+        V.AVG_SCORE
+    ) AS FINAL_SCORE
+FROM RAW_STUDENT_DATA R
+CROSS JOIN VALID_AVERAGE V
+ORDER BY R.STUDENT_ID;
+
+
+
+
+
+
+--Calculate data quality statistics
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+    COUNT(CLEAN_SCORE(SCORE)) AS VALID_RECORDS,
+    COUNT(*) - COUNT(CLEAN_SCORE(SCORE)) AS INVALID_RECORDS
+FROM RAW_STUDENT_DATA;
+
+
+--Check external package availability
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND PACKAGE_NAME = 'scikit-fuzzy'
+ORDER BY VERSION, RUNTIME_VERSION;
+
+SELECT DISTINCT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND LOWER(PACKAGE_NAME) LIKE '%fuzzy%'
+ORDER BY PACKAGE_NAME, VERSION;
+
+
+
+
+Step	Topic	Status
+1	Python package availability	Done
+2	NumPy package selection	Done
+3	First Python UDF	Done
+4	Testing Python UDF	Done
+5	Average calculation	Done
+6	Standard deviation	Done
+7	Creating Snowflake tables	Done
+8	Python UDF with table data	Done
+9	ARRAY_AGG with NumPy	Done
+10	Data cleaning and validation	Done
+11	Missing value imputation Done
+
+
+
+
+--Verify scikit-fuzzy availability
+
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND PACKAGE_NAME = 'scikit-fuzzy'
+ORDER BY VERSION, RUNTIME_VERSION;
+
+
+--Check fuzzywuzzy as an alternative
+
+CREATE OR REPLACE FUNCTION STRING_SIMILARITY(
+    TEXT1 VARCHAR,
+    TEXT2 VARCHAR
+)
+RETURNS FLOAT
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.12'
+PACKAGES = ('fuzzywuzzy==0.18.0')
+HANDLER = 'similarity'
+AS
+$$
+from fuzzywuzzy import fuzz
+
+def similarity(text1, text2):
+    return float(fuzz.ratio(text1, text2))
+$$;
+
+
+
+--Test
+SELECT STRING_SIMILARITY(
+    'SNOWFLAKE',
+    'SNOWFLAKE'
+) AS SIMILARITY_SCORE;
+
+
+
+--checking availabilty
+SELECT *
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND PACKAGE_NAME = 'fuzzywuzzy'
+AND RUNTIME_VERSION = '3.12';
+
+
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND PACKAGE_NAME ILIKE '%fuzzy%'
+ORDER BY PACKAGE_NAME, VERSION, RUNTIME_VERSION;
+
+--preparing for python enviroment
+
+
+--Check dependencies in Snowflake
+SELECT
+    PACKAGE_NAME,
+    VERSION,
+    RUNTIME_VERSION
+FROM SNOWFLAKE.INFORMATION_SCHEMA.PACKAGES
+WHERE LANGUAGE = 'python'
+AND PACKAGE_NAME IN ('numpy', 'scipy', 'networkx')
+AND RUNTIME_VERSION = '3.11'
+ORDER BY PACKAGE_NAME, VERSION;
+
+==================================================================================================
+USE DATABASE SNOWPARK_PACKAGE_PROJECT;
+USE SCHEMA PACKAGE_ANALYTICS;
+
+SHOW STAGES;
+
+CREATE STAGE IF NOT EXISTS SCIFUZZY_STAGE;
+
+LIST @SCIFUZZY_STAGE;
+
+--Create a Python UDF
+CREATE OR REPLACE FUNCTION FUZZY_TRIANGLE_MEMBERSHIP(
+    X FLOAT,
+    A FLOAT,
+    B FLOAT,
+    C FLOAT
+)
+RETURNS FLOAT
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.11'
+PACKAGES = ('numpy', 'scipy', 'networkx')
+IMPORTS = ('@SCIFUZZY_STAGE/scikit_fuzzy.zip')
+HANDLER = 'calculate'
+AS
+$$
+import sys
+import os
+import zipfile
+import numpy as np
+
+IMPORT_DIRECTORY = sys._xoptions["snowflake_import_directory"]
+ZIP_PATH = os.path.join(IMPORT_DIRECTORY, "scikit_fuzzy.zip")
+EXTRACT_PATH = "/tmp/scikit_fuzzy"
+
+with zipfile.ZipFile(ZIP_PATH, "r") as zip_ref:
+    zip_ref.extractall(EXTRACT_PATH)
+
+sys.path.insert(0, EXTRACT_PATH)
+
+import skfuzzy as fuzz
+
+def calculate(x, a, b, c):
+    membership = fuzz.trimf(np.array([x]), [a, b, c])
+    return float(membership[0])
+$$;
+
+
+SELECT
+    FUZZY_TRIANGLE_MEMBERSHIP(5, 0, 5, 10) AS PEAK_VALUE,
+    FUZZY_TRIANGLE_MEMBERSHIP(2, 0, 5, 10) AS PARTIAL_VALUE,
+    FUZZY_TRIANGLE_MEMBERSHIP(0, 0, 5, 10) AS ZERO_VALUE;
+
+
+--testing multiple values
+SELECT
+    X,
+    FUZZY_TRIANGLE_MEMBERSHIP(X, 0, 50, 100) AS MEMBERSHIP_SCORE
+FROM (
+    SELECT 0 AS X
+    UNION ALL SELECT 10
+    UNION ALL SELECT 25
+    UNION ALL SELECT 50
+    UNION ALL SELECT 75
+    UNION ALL SELECT 90
+    UNION ALL SELECT 100
+)
+ORDER BY X;
+
+
+--Run a practical fuzzy-logic application
+CREATE OR REPLACE TABLE STUDENT_PERFORMANCE (
+    STUDENT_ID INT,
+    STUDENT_NAME VARCHAR(50),
+    MARKS FLOAT
+);
+
+INSERT INTO STUDENT_PERFORMANCE VALUES
+(1, 'Rahul', 95),
+(2, 'Priya', 85),
+(3, 'Arjun', 70),
+(4, 'Sneha', 55),
+(5, 'Kiran', 35),
+(6, 'Anil', 15);
+
+
+--Calculate fuzzy performance scores
+SELECT
+    STUDENT_ID,
+    STUDENT_NAME,
+    MARKS,
+
+    FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 0, 0, 50)
+        AS LOW_PERFORMANCE,
+
+    FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70)
+        AS MEDIUM_PERFORMANCE,
+
+    FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+        AS HIGH_PERFORMANCE
+
+FROM STUDENT_PERFORMANCE
+ORDER BY MARKS DESC;
+
+
+--Assign a final performance category
+SELECT
+    STUDENT_ID,
+    STUDENT_NAME,
+    MARKS,
+
+    CASE
+        WHEN FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 0, 0, 50) >=
+             GREATEST(
+                 FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70),
+                 FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+             )
+        THEN 'LOW PERFORMANCE'
+
+        WHEN FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70) >=
+             FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+        THEN 'MEDIUM PERFORMANCE'
+
+        ELSE 'HIGH PERFORMANCE'
+    END AS FINAL_CATEGORY
+
+FROM STUDENT_PERFORMANCE
+ORDER BY MARKS DESC;
+
+
+--Create a performance summary dashboard query
+SELECT
+    FINAL_CATEGORY,
+    COUNT(*) AS TOTAL_STUDENTS,
+    ROUND(AVG(MARKS), 2) AS AVERAGE_MARKS,
+    MAX(MARKS) AS HIGHEST_MARKS,
+    MIN(MARKS) AS LOWEST_MARKS
+FROM (
+    SELECT
+        MARKS,
+        CASE
+            WHEN FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 0, 0, 50) >=
+                 GREATEST(
+                     FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70),
+                     FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+                 )
+            THEN 'LOW PERFORMANCE'
+            WHEN FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70) >=
+                 FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+            THEN 'MEDIUM PERFORMANCE'
+            ELSE 'HIGH PERFORMANCE'
+        END AS FINAL_CATEGORY
+    FROM STUDENT_PERFORMANCE
+)
+GROUP BY FINAL_CATEGORY
+ORDER BY FINAL_CATEGORY;
+
+--Create a reusable Snowflake view
+CREATE OR REPLACE VIEW STUDENT_FUZZY_ANALYSIS AS
+SELECT
+    STUDENT_ID,
+    STUDENT_NAME,
+    MARKS,
+
+    FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 0, 0, 50)
+        AS LOW_PERFORMANCE,
+
+    FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70)
+        AS MEDIUM_PERFORMANCE,
+
+    FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+        AS HIGH_PERFORMANCE,
+
+    CASE
+        WHEN FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 0, 0, 50) >=
+             GREATEST(
+                 FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70),
+                 FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+             )
+        THEN 'LOW PERFORMANCE'
+
+        WHEN FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 30, 50, 70) >=
+             FUZZY_TRIANGLE_MEMBERSHIP(MARKS, 50, 100, 100)
+        THEN 'MEDIUM PERFORMANCE'
+
+        ELSE 'HIGH PERFORMANCE'
+    END AS FINAL_CATEGORY
+
+FROM STUDENT_PERFORMANCE;
+
+
+
+--to verify
+SELECT * FROM STUDENT_FUZZY_ANALYSIS
+ORDER BY MARKS DESC;
+
+
+
+--Create a performance analytics dashboard dataset
+SELECT
+    COUNT(*) AS TOTAL_STUDENTS,
+    ROUND(AVG(MARKS), 2) AS CLASS_AVERAGE,
+    MAX(MARKS) AS TOP_MARKS,
+    MIN(MARKS) AS LOWEST_MARKS,
+
+    COUNT_IF(FINAL_CATEGORY = 'HIGH PERFORMANCE')
+        AS HIGH_PERFORMERS,
+
+    COUNT_IF(FINAL_CATEGORY = 'MEDIUM PERFORMANCE')
+        AS MEDIUM_PERFORMERS,
+
+    COUNT_IF(FINAL_CATEGORY = 'LOW PERFORMANCE')
+        AS LOW_PERFORMERS
+
+FROM STUDENT_FUZZY_ANALYSIS;
+
+
+--Generate personalized student recommendations
+SELECT
+    STUDENT_ID,
+    STUDENT_NAME,
+    MARKS,
+    FINAL_CATEGORY,
+
+    CASE
+        WHEN FINAL_CATEGORY = 'LOW PERFORMANCE'
+            THEN 'Needs additional coaching and foundational practice'
+
+        WHEN FINAL_CATEGORY = 'MEDIUM PERFORMANCE'
+            THEN 'Should improve consistency through regular practice'
+
+        WHEN FINAL_CATEGORY = 'HIGH PERFORMANCE'
+            THEN 'Excellent performance; encourage advanced learning'
+
+    END AS RECOMMENDATION
+
+FROM STUDENT_FUZZY_ANALYSIS
+ORDER BY MARKS DESC;
+
+--Save the recommendations as a reusable view
+CREATE OR REPLACE VIEW STUDENT_RECOMMENDATIONS AS
+SELECT
+    STUDENT_ID,
+    STUDENT_NAME,
+    MARKS,
+    FINAL_CATEGORY,
+
+    CASE
+        WHEN FINAL_CATEGORY = 'LOW PERFORMANCE'
+            THEN 'Needs additional coaching and foundational practice'
+
+        WHEN FINAL_CATEGORY = 'MEDIUM PERFORMANCE'
+            THEN 'Should improve consistency through regular practice'
+
+        WHEN FINAL_CATEGORY = 'HIGH PERFORMANCE'
+            THEN 'Excellent performance; encourage advanced learning'
+    END AS RECOMMENDATION
+
+FROM STUDENT_FUZZY_ANALYSIS;
+
+--Create a final project summary report
+SELECT
+    STUDENT_ID,
+    STUDENT_NAME,
+    MARKS,
+    ROUND(LOW_PERFORMANCE, 2) AS LOW_SCORE,
+    ROUND(MEDIUM_PERFORMANCE, 2) AS MEDIUM_SCORE,
+    ROUND(HIGH_PERFORMANCE, 2) AS HIGH_SCORE,
+    FINAL_CATEGORY,
+    RECOMMENDATION
+FROM STUDENT_FUZZY_ANALYSIS
+JOIN STUDENT_RECOMMENDATIONS
+USING (STUDENT_ID, STUDENT_NAME, MARKS, FINAL_CATEGORY)
+ORDER BY MARKS DESC;
+
+
+SELECT
+    FINAL_CATEGORY,
+    COUNT(*) AS TOTAL_STUDENTS,
+    ROUND(AVG(MARKS), 2) AS AVERAGE_MARKS
+FROM STUDENT_FUZZY_ANALYSIS
+GROUP BY FINAL_CATEGORY
+ORDER BY TOTAL_STUDENTS DESC;
+
+
+
+
+
+
+
+
+
